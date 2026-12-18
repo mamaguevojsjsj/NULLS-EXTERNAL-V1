@@ -1,0 +1,77 @@
+name: Build NULLS External IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag del Release"
+        required: true
+        default: "nulls-3106-ipa"
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack source
+        run: |
+          set -euo pipefail
+          rm -rf src dd Payload dist_ipa
+          mkdir -p src Payload dist_ipa
+          unzip -q "NULLS-EXTERNAL-3106-FINAL.zip" -d src
+
+      - name: Build .app and pack Payload IPA
+        run: |
+          set -euo pipefail
+          PROJ=$(find src -name "ThreeOneOSSix.xcodeproj" | head -n 1)
+          test -n "$PROJ"
+
+          SCHEME=$(xcodebuild -list -json -project "$PROJ" | python3 -c "import sys,json; d=json.load(sys.stdin); s=d.get('project',{}).get('schemes',[]); print(s[0] if s else 'ThreeOneOSSix')")
+
+          xcodebuild -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ONLY_ACTIVE_ARCH=YES \
+            build
+
+          APP=$(find dd/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
+          test -n "$APP"
+
+          cp -R "$APP" "Payload/"
+          APP_NAME=$(basename "$APP")
+          codesign --force --deep --sign - "Payload/$APP_NAME" || true
+
+          (cd Payload && zip -qry "../dist_ipa/NULLS-EXTERNAL-3106.ipa" "$APP_NAME")
+          # Asegurar estructura Payload/App.app
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP" "Payload/"
+          codesign --force --deep --sign - "Payload/$APP_NAME" || true
+          zip -qry "dist_ipa/NULLS-EXTERNAL-3106.ipa" "Payload"
+
+          ls -lh "dist_ipa/NULLS-EXTERNAL-3106.ipa"
+          unzip -l "dist_ipa/NULLS-EXTERNAL-3106.ipa" | head -n 20
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NULLS-EXTERNAL-3106-IPA
+          path: dist_ipa/NULLS-EXTERNAL-3106.ipa
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}-${{ github.run_number }}
+          name: NULLS External 3106 IPA #${{ github.run_number }}
+          files: dist_ipa/NULLS-EXTERNAL-3106.ipa
